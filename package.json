@@ -1,0 +1,14 @@
+{
+  "name": "openoid-native",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Openoid native tools backend — internal backend for the 49 native endpoints",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node test/contract.mjs"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}
