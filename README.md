@@ -1,4 +1,5 @@
 # openoid-native — native tools backend
+Remaining work for future agents: see [ROADMAP.md](ROADMAP.md).
 
 Internal backend for the 49 native endpoints that Node Openoid executes
 in-process (`src/catalog.mjs`, `src/tools.mjs`, `src/free*.mjs` before Phase D).
