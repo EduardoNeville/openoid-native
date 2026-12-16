@@ -7,8 +7,9 @@ only) that the gateway calls as provider `openoid-native` over
 
 ## Commands
 
-- `node --check handler.mjs server.mjs lib/*.mjs test/contract.mjs` — syntax check
+- `node --check handler.mjs server.mjs lib/*.mjs test/contract.mjs test/timeout.mjs` — syntax check
 - `node test/contract.mjs` — offline contract test; must exit 0 and print `<N> ok`
+- `node test/timeout.mjs` — offline timeout-budget test; must exit 0 and print `<N> ok`
 - `node server.mjs` — run locally (`PORT` defaults to 8080, `HOST` to 0.0.0.0)
 
 ## Never change
@@ -31,9 +32,14 @@ only) that the gateway calls as provider `openoid-native` over
   `rate_limited` 429, any other handler error 502, unknown endpoint 404.
 - Update `test/contract.mjs` when the endpoint/handler count or contract
   changes.
+- Timeout budget: the gateway `[upstream] request_timeout` is 25 s, so every
+  handler path must finish inside `REQUEST_BUDGET_MS` (20 s) in `lib/tools.mjs`.
+  Keep per-call timeouts under that constant; multi-hop handlers must share one
+  absolute deadline via `budgetTimeout()` rather than independent timers.
 
 ## Done
 
 - `node --check` passes on changed files
 - `node test/contract.mjs` exits 0 and prints `<N> ok`
+- `node test/timeout.mjs` exits 0 and prints `<N> ok`
 - `git status` is clean and the commit message names the change
