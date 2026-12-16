@@ -6,7 +6,8 @@
   "description": "Openoid native tools backend — internal backend for the 49 native endpoints",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node test/contract.mjs"
+    "test": "node test/contract.mjs",
+    "smoke": "node test/smoke.mjs"
   },
   "engines": {
     "node": ">=22.5"

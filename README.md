@@ -15,7 +15,8 @@ Node 22+, no dependencies.
 
 ```sh
 node server.mjs            # PORT=8080, HOST=0.0.0.0 by default
-node test/contract.mjs     # offline contract test, prints "<N> ok"
+node test/contract.mjs     # offline contract test, prints "20 ok"
+node test/smoke.mjs        # manual live smoke test, prints "<N> ok"
 ```
 
 Endpoints:
@@ -39,17 +40,26 @@ curl -s -X POST localhost:8080/v1/run \
 
 - `handler.mjs` — exports `{ PROVIDERS, ENDPOINTS, HANDLERS }`
 - `server.mjs` — Node 22 built-in HTTP server, `createServer()` exported for tests
-- `lib/tools.mjs`, `lib/catalog.mjs`, `lib/free*.mjs` — copied unchanged from
-  the `openoid` repo pin; imports stay relative inside `lib/`
+- `lib/tools.mjs`, `lib/catalog.mjs`, `lib/free*.mjs` — seeded from the
+  `openoid` repo pin; imports stay relative inside `lib/`
 - `test/contract.mjs` — offline checks: 49 endpoints/49 unique ids/every
   handler present/no extras, plus HTTP health, unknown endpoint and
   `compute--uuid` round-trip
+- `test/smoke.mjs` — manual live check: every one of the 49 endpoints through
+  `POST /v1/run` with a response-shape check per endpoint
 
 ## Status
 
 `node test/contract.mjs` runs offline against `createServer()` on an ephemeral
-port; handlers that call upstream providers are not exercised by the contract
-test.
+port and prints `20 ok`; it is the deterministic offline gate. Handlers that
+call upstream providers are not exercised by the contract test.
+
+`node test/smoke.mjs` is a manual live test: it calls every endpoint against
+its real upstream with representative inputs and checks each response shape,
+printing `<N> ok` when healthy or naming the failing endpoint and exiting
+non-zero on drift. It is not run in CI because this repo has no CI workflow
+and the upstreams are third-party services that can be slow, rate-limited or
+temporarily unavailable.
 
 ## License
 
