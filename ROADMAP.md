@@ -295,6 +295,13 @@ e.g. `test/cache.mjs`.
   product decision says otherwise.
 - `node test/contract.mjs` stays `20 ok`; no dependencies added.
 
+**Done:** `githubCache` replaced by a 100-entry LRU with 10-minute TTL and
+in-flight coalescing (`lib/cache.mjs` `lruCache`/`singleFlight`, used by
+`lib/free.mjs`); offline coverage in `test/cache.mjs`. Re-audit confirmed no
+unbounded `Map` cache exists in `lib/`; nominatim pacing (`rate_limited`/429)
+is unchanged. Any future cache for instance-parameterized handlers
+(`mastodon`, `lemmy`, `peertube`) must be bounded and coalesced the same way.
+
 ### 5. [P3] Timeout budget (handler < gateway 25 s)
 
 The gateway's `[upstream] request_timeout = "25s"` is the hard ceiling; when a

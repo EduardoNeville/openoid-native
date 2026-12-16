@@ -45,6 +45,23 @@ curl -s -X POST localhost:8080/v1/run \
   handler present/no extras, plus HTTP health, unknown endpoint and
   `compute--uuid` round-trip
 
+## Caching and rate limiting
+
+- `github--repo` uses a bounded per-key LRU cache (`lib/cache.mjs`:
+  `lruCache` + `singleFlight`): **100 entries**, 10-minute TTL, and concurrent
+  requests for the same `owner/repo` share one upstream fetch.
+- An audit of `lib/` found no unbounded `Map` cache anywhere else; the only
+  module-level mutable state is the GitHub cache and `nominatimLastCall`.
+- `nominatim--search` pacing is unchanged: it keeps the 1 request/second
+  timestamp guard and throws `rate_limited` (HTTP 429) instead of queueing.
+- Any future cache added to instance-parameterized handlers (`mastodon`,
+  `lemmy`, `peertube`) must be bounded (documented LRU cap) and coalesced via
+  `lib/cache.mjs`; never add an unbounded module-level `Map`.
+
+`test/cache.mjs` covers this offline (stubbed `fetch` and DNS lookup): cache
+hits within TTL, single-flight for concurrent same-key calls, eviction past the
+cap, and refetch after TTL.
+
 ## Status
 
 `node test/contract.mjs` runs offline against `createServer()` on an ephemeral
