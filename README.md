@@ -70,6 +70,7 @@ Node 22+, no dependencies.
 ```sh
 node server.mjs            # PORT=8080, HOST=0.0.0.0 by default
 node test/contract.mjs     # offline contract test, prints "<N> ok"
+node test/timeout.mjs      # offline timeout-budget test, prints "<N> ok"
 ```
 
 Endpoints:
@@ -96,6 +97,17 @@ curl -s -X POST localhost:8080/v1/run \
   -d '{"endpoint":"compute--uuid","input":{}}'
 ```
 
+## Timeout budget
+
+The gateway's `[upstream] request_timeout = "25s"` is the hard ceiling for
+`POST /v1/run`: exceeding it records a failure on the shared `openoid-native`
+breaker. Handlers share one request budget of `REQUEST_BUDGET_MS` = 20 s
+(`lib/tools.mjs`). `fetchDoc` clamps every per-call timeout to that budget and
+to any earlier deadline; multi-hop paths (`netintel--http_headers`) derive each
+hop's timeout from a single absolute deadline via `budgetTimeout()` instead of
+independent 12 s timers. A slow upstream therefore returns a typed error
+(`fetch_failure`/`upstream_error`, HTTP 502) before the gateway cuts the call.
+
 ## Layout
 
 - `handler.mjs` — exports `{ PROVIDERS, ENDPOINTS, HANDLERS }`
@@ -106,6 +118,8 @@ curl -s -X POST localhost:8080/v1/run \
 - `test/contract.mjs` — offline checks: 49 endpoints/49 unique ids/every
   handler present/no extras, plus HTTP health, unknown endpoint and
   `compute--uuid` round-trip
+- `test/timeout.mjs` — offline timeout-budget checks: abort behavior, error
+  mapping and multi-hop budget arithmetic
 
 ## Caching and rate limiting
 
