@@ -1,13 +1,67 @@
 # openoid-native — native tools backend
 Remaining work for future agents: see [ROADMAP.md](ROADMAP.md).
 
-Internal backend for the 49 native endpoints that Node Openoid executes
+Internal backend for the 49 native endpoints that Node Openoid used to execute
 in-process (`src/catalog.mjs`, `src/tools.mjs`, `src/free*.mjs` before Phase D).
 It speaks the same HTTP contract as the 14 hosted server repos, so the gateway
-can route native endpoints to one `/v1/run` origin.
+can route native endpoints to one `/v1/run` origin. This repo is now the
+canonical home of those handlers.
 
-The catalog holds the provider and endpoint schemas; this repo only exposes the
-handlers over HTTP.
+## Ownership: handlers vs. served schemas
+
+- **This repo (`openoid-native`) owns the handlers and the id → handler index:**
+  `lib/catalog.mjs` `ENDPOINTS` (`id`, `provider`, `handler`, `input`), the
+  `HANDLERS` implementations in `lib/tools.mjs` / `lib/free*.mjs` /
+  `lib/free-registry.mjs`, and `server.mjs`, which builds its route table from
+  `ENDPOINTS[].handler` (`BY_ENDPOINT`). These files are canonical in this repo;
+  they are no longer copied from `openoid`.
+- **`openoid/data/catalog.native.json` owns the served catalog rows and input
+  JSON Schema.** `openoid/src/core.mjs` seeds each row's `input` into SQLite
+  `input_schema` on boot, and the gateway validates requests against that
+  schema via the `/internal/catalog` snapshot. Edit `input` on all 49 rows;
+  on free rows keep the duplicate `input_schema` equal to `input` too — only
+  `input` is seeded.
+- **Drift consequences:** a change made in only one repo makes the gateway's
+  validation disagree with the handler — a stale schema yields gateway
+  `400 invalid_input`; an id/handler missing here yields `404
+  unknown_endpoint` from this server while the stale catalog row stays listed
+  and routable.
+- **Retired ids:** `data/catalog.native.json` has no tombstone field and the
+  `openoid/src/core.mjs` seed is `on conflict(id) do update` only (never
+  deletes). Removing or renaming a native id therefore also requires explicitly
+  retiring the old row in `openoid`'s SQLite
+  (`update endpoints set retired = 1 where id = '...'`); otherwise the stale
+  row stays listed and runnable while the native server returns
+  `404 unknown_endpoint`. Existing runs keep referencing retired rows.
+
+## Deploy bump procedure
+
+1. Change handlers/metadata in this repo (`lib/…`), run
+   `node --check handler.mjs server.mjs lib/*.mjs test/contract.mjs` and
+   `node test/contract.mjs` (expect `20 ok`; update the count and test only for
+   an intentional endpoint/handler count change).
+2. Commit and push `openoid-native` (`main`).
+3. In `~/projects/openoid-gateway`, bump the submodule pointer:
+   `git -C servers/openoid-native fetch origin && git -C servers/openoid-native
+   checkout <new-sha> && git add servers/openoid-native && git commit -m
+   "chore: bump openoid-native to <new-sha>" && git push`. Pushing
+   `openoid-native` alone does **not** deploy; the gateway's
+   `.github/workflows/deploy.yml` rebuilds `openoid-servers` locally from the
+   checked-out submodules on gateway `main` and runs `compose up -d --wait`.
+   Do this **before** exposing a new id in Node's catalog, so the handler is
+   already live when the gateway starts routing it.
+4. Update `openoid/data/catalog.native.json` with matching `id`, `handler`,
+   `input` (and provider/category metadata), commit/push `openoid`; its image
+   copies the JSON to `/app/seed` (`Dockerfile:29`), `deploy/entrypoint.sh`
+   refreshes `/app/data`, and `src/server.mjs:33` re-seeds SQLite on boot.
+   The gateway picks up the new snapshot on the next `[control]
+   catalog_refresh = 30s` poll (ETag/304). For a schema-only change, changing
+   `openoid/data/catalog.native.json` and redeploying `openoid` is the minimum
+   (plus updating `lib/catalog.mjs` `input` here to keep the repo consistent).
+5. Verify: `openoid-native` container `/health` is 200, gateway
+   `GET /health` shows the backend up, and one live `POST /v1/run` through the
+   gateway for the changed endpoint returns `{ok:true,...}`. On gateway deploy
+   failure the workflow rolls back to the previous `sha-*` tag automatically.
 
 ## Run it
 
@@ -46,8 +100,9 @@ curl -s -X POST localhost:8080/v1/run \
 
 - `handler.mjs` — exports `{ PROVIDERS, ENDPOINTS, HANDLERS }`
 - `server.mjs` — Node 22 built-in HTTP server, `createServer()` exported for tests
-- `lib/tools.mjs`, `lib/catalog.mjs`, `lib/free*.mjs` — copied unchanged from
-  the `openoid` repo pin; imports stay relative inside `lib/`
+- `lib/tools.mjs`, `lib/catalog.mjs`, `lib/free*.mjs` — canonical handler
+  implementations and id → handler index for this repo; imports stay relative
+  inside `lib/`
 - `test/contract.mjs` — offline checks: 49 endpoints/49 unique ids/every
   handler present/no extras, plus HTTP health, unknown endpoint and
   `compute--uuid` round-trip
