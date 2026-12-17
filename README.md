@@ -69,8 +69,9 @@ Node 22+, no dependencies.
 
 ```sh
 node server.mjs            # PORT=8080, HOST=0.0.0.0 by default
-node test/contract.mjs     # offline contract test, prints "<N> ok"
+node test/contract.mjs     # offline contract test, prints "20 ok"
 node test/timeout.mjs      # offline timeout-budget test, prints "<N> ok"
+node test/smoke.mjs        # manual live smoke test, prints "<N> ok"
 ```
 
 Endpoints:
@@ -118,8 +119,14 @@ independent 12 s timers. A slow upstream therefore returns a typed error
 - `test/contract.mjs` — offline checks: 49 endpoints/49 unique ids/every
   handler present/no extras, plus HTTP health, unknown endpoint and
   `compute--uuid` round-trip
+- `test/ssrf.mjs` — offline SSRF guard checks: IP pinning, redirect revalidation,
+  private-range blocking
+- `test/cache.mjs` — offline bounded-cache checks: TTL hits, single-flight, LRU
+  cap eviction, expiry refetch
 - `test/timeout.mjs` — offline timeout-budget checks: abort behavior, error
   mapping and multi-hop budget arithmetic
+- `test/smoke.mjs` — manual live check: every one of the 49 endpoints through
+  `POST /v1/run` with a response-shape check per endpoint
 
 ## Caching and rate limiting
 
@@ -134,15 +141,22 @@ independent 12 s timers. A slow upstream therefore returns a typed error
   `lemmy`, `peertube`) must be bounded (documented LRU cap) and coalesced via
   `lib/cache.mjs`; never add an unbounded module-level `Map`.
 
-`test/cache.mjs` covers this offline (stubbed `fetch` and DNS lookup): cache
-hits within TTL, single-flight for concurrent same-key calls, eviction past the
-cap, and refetch after TTL.
+`test/cache.mjs` covers this offline (stubbed HTTP requests and DNS lookup):
+TTL hits, single-flight for concurrent same-key calls, eviction past the cap,
+and refetch after TTL.
 
 ## Status
 
 `node test/contract.mjs` runs offline against `createServer()` on an ephemeral
-port; handlers that call upstream providers are not exercised by the contract
-test.
+port and prints `20 ok`; it is the deterministic offline gate. Handlers that
+call upstream providers are not exercised by the contract test.
+
+`node test/smoke.mjs` is a manual live test: it calls every endpoint against
+its real upstream with representative inputs and checks each response shape,
+printing `<N> ok` when healthy or naming the failing endpoint and exiting
+non-zero on drift. It is not run in CI because this repo has no CI workflow
+and the upstreams are third-party services that can be slow, rate-limited or
+temporarily unavailable.
 
 ## License
 
