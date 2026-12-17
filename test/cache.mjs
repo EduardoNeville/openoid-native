@@ -1,6 +1,9 @@
-// Offline cache test for github--repo (lib/free.mjs). Stubs fetch and DNS lookup;
-// never touches the network. Exits 0 and prints "<N> ok" on success.
+// Offline cache test for github--repo (lib/free.mjs). Stubs HTTP requests and
+// DNS lookup; never touches the network. Exits 0 and prints "<N> ok" on success.
 import dns from 'node:dns/promises';
+import https from 'node:https';
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import { FREE_HANDLERS } from '../lib/free.mjs';
 
 const GITHUB_CACHE_TTL = 10 * 60 * 1000;
@@ -13,7 +16,7 @@ function ok(condition, message) {
 }
 
 const origLookup = dns.lookup;
-const origFetch = globalThis.fetch;
+const origRequest = https.request;
 const origNow = Date.now;
 
 let fetchCalls = [];
@@ -36,21 +39,22 @@ function repoBody(owner, repo) {
 }
 
 dns.lookup = async () => [{ address: '140.82.121.4', family: 4 }];
-globalThis.fetch = async (url) => {
-  const match = new URL(String(url)).pathname.match(/^\/repos\/([^/]+)\/([^/]+)$/);
-  const owner = decodeURIComponent(match[1]);
-  const repo = decodeURIComponent(match[2]);
-  fetchCalls.push(`${owner}/${repo}`);
-  if (gate) await gate.promise;
-  const body = repoBody(owner, repo);
-  return {
-    status: 200,
-    url: String(url),
-    headers: new Headers({ 'content-type': 'application/json' }),
-    body: (async function* () {
-      yield Buffer.from(body);
-    })(),
+https.request = (options, onResponse) => {
+  const req = new EventEmitter();
+  req.end = () => {
+    queueMicrotask(async () => {
+      const match = String(options.path).match(/^\/repos\/([^/]+)\/([^/?]+)(?:\?.*)?$/);
+      const owner = decodeURIComponent(match[1]);
+      const repo = decodeURIComponent(match[2]);
+      fetchCalls.push(`${owner}/${repo}`);
+      if (gate) await gate.promise;
+      const res = Readable.from([Buffer.from(repoBody(owner, repo))]);
+      res.statusCode = 200;
+      res.headers = { 'content-type': 'application/json' };
+      onResponse(res);
+    });
   };
+  return req;
 };
 
 const repo = (owner, name) => FREE_HANDLERS['github--repo']({ owner, repo: name });
@@ -105,7 +109,7 @@ try {
   ok(expired.cached === false && fetchCalls.length === 2, 'expired entry refetches upstream');
   Date.now = origNow;
 } finally {
-  globalThis.fetch = origFetch;
+  https.request = origRequest;
   dns.lookup = origLookup;
   Date.now = origNow;
 }

@@ -1,6 +1,10 @@
 // Offline timeout-budget test: every handler must stay under the gateway's
-// 25 s request_timeout. Stubs DNS/fetch/AbortSignal.timeout; no network.
+// 25 s request_timeout. Stubs DNS/HTTP/AbortSignal.timeout; no network.
 import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import { REQUEST_BUDGET_MS, budgetTimeout, fetchDoc, HANDLERS as TOOL_HANDLERS } from '../lib/tools.mjs';
 import { DATA_HANDLERS } from '../lib/free-data.mjs';
 import { AI_HANDLERS } from '../lib/free-ai.mjs';
@@ -13,15 +17,46 @@ function ok(condition, message) {
   count++;
 }
 
-const realFetch = globalThis.fetch;
+const realHttpRequest = http.request;
+const realHttpsRequest = https.request;
 const realLookup = dns.lookup;
 const realTimeout = AbortSignal.timeout;
 const realDateNow = Date.now;
 const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }];
-const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const resp = (status = 200, body = '', headers = {}) => ({ status, body, headers });
+const json = (body, status = 200) => resp(status, JSON.stringify(body), { 'content-type': 'application/json' });
 
 // AbortSignal.timeout timers are unref'd; hold the event loop while awaiting them.
 const keepAlive = setTimeout(() => {}, 10_000);
+
+let responder = async () => resp(200);
+function stubRequest() {
+  return (options, onResponse) => {
+    const req = new EventEmitter();
+    req.end = () => {
+      queueMicrotask(async () => {
+        try {
+          const out = await responder(options);
+          const res = Readable.from(out.chunks ?? [Buffer.from(out.body ?? '')]);
+          res.statusCode = out.status ?? 200;
+          res.headers = out.headers ?? {};
+          onResponse(res);
+        } catch (err) {
+          req.emit('error', err);
+        }
+      });
+    };
+    return req;
+  };
+}
+const hangUntilAborted = (options) => new Promise((_, reject) => {
+  const signal = options.signal;
+  if (signal?.aborted) return reject(signal.reason);
+  signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+});
+
+http.request = stubRequest();
+https.request = stubRequest();
 
 let requested = [];
 function captureTimeouts(limitMs = 500) {
@@ -45,11 +80,7 @@ try {
   dns.lookup = publicLookup;
 
   // A never-resolving upstream aborts within an explicit deadline.
-  globalThis.fetch = (url, opts = {}) => new Promise((resolve, reject) => {
-    const signal = opts.signal;
-    if (signal?.aborted) return reject(signal.reason);
-    signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
-  });
+  responder = hangUntilAborted;
   let err;
   let started = Date.now();
   try {
@@ -63,7 +94,7 @@ try {
 
   // fetchDoc clamps oversized timeouts and honors an earlier deadline.
   captureTimeouts();
-  globalThis.fetch = async () => new Response('<title>ok</title>', { status: 200, headers: { 'content-type': 'text/html' } });
+  responder = async () => resp(200, '<title>ok</title>', { 'content-type': 'text/html' });
   await fetchDoc('http://1.1.1.1/', { timeoutMs: 60_000 });
   ok(requested[0] === REQUEST_BUDGET_MS, 'fetchDoc caps a 60 s call at the request budget');
   captureTimeouts();
@@ -72,7 +103,7 @@ try {
 
   // Upstream error mapping stays intact.
   for (const [status, code] of [[404, 'not_found'], [429, 'rate_limited'], [403, 'upstream_forbidden'], [500, 'upstream_error']]) {
-    globalThis.fetch = async () => new Response('upstream error', { status });
+    responder = async () => resp(status, 'upstream error', { 'content-type': 'text/plain' });
     let e;
     try {
       await fetchDoc('http://1.1.1.1/');
@@ -84,26 +115,26 @@ try {
 
   // Default fetchDoc handler path.
   captureTimeouts();
-  globalThis.fetch = async () => new Response('<html><head><title>T</title></head><body><h1>H</h1></body></html>', { status: 200, headers: { 'content-type': 'text/html' } });
+  responder = async () => resp(200, '<html><head><title>T</title></head><body><h1>H</h1></body></html>', { 'content-type': 'text/html' });
   await TOOL_HANDLERS.page_meta({ url: 'http://1.1.1.1/' });
   ok(requested.every((ms) => ms <= REQUEST_BUDGET_MS), 'fetchDoc default path fits the budget');
 
   // Offenders and verified single-fetch paths.
   const checks = [
     ['pollinations--image', () => AI_HANDLERS['pollinations--image']({ prompt: 'a cube' }),
-      async () => new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'content-type': 'image/png' } })],
+      async () => ({ status: 200, headers: { 'content-type': 'image/png' }, chunks: [Buffer.from([1, 2, 3])] })],
     ['openrouter-models--list', () => AI_HANDLERS['openrouter-models--list']({}), async () => json({ data: [] })],
     ['arbeitnow--jobs', () => DATA_HANDLERS['arbeitnow--jobs']({}), async () => json({ data: [] })],
     ['sec-edgar--company-facts', () => DATA_HANDLERS['sec-edgar--company-facts']({ cik: '320193' }),
       async () => json({ entityName: 'X', facts: { 'us-gaap': { Revenues: {} } } })],
     ['jina--reader', () => DATA_HANDLERS['jina--reader']({ url: 'http://1.1.1.1/' }),
-      async () => new Response('# hi', { status: 200, headers: { 'content-type': 'text/plain' } })],
+      async () => resp(200, '# hi', { 'content-type': 'text/plain' })],
     ['social jsonDoc', () => SOCIAL_HANDLERS['dailymotion--videos']({}), async () => json({ list: [] })],
     ['crossref', () => FREE_HANDLERS['crossref--works-search']({ q: 'x' }), async () => json({ message: { items: [] } })],
   ];
   for (const [label, call, response] of checks) {
     captureTimeouts();
-    globalThis.fetch = async () => response();
+    responder = async () => response();
     await call();
     ok(requested.length === 1 && requested[0] > 0 && requested[0] <= REQUEST_BUDGET_MS, `${label} timeout fits the request budget`);
   }
@@ -112,9 +143,9 @@ try {
   let fakeNow = 1_000_000;
   Date.now = () => fakeNow;
   captureTimeouts(50);
-  globalThis.fetch = async () => {
+  responder = async () => {
     fakeNow += requested.at(-1);
-    return new Response('', { status: 302, headers: { location: 'http://1.1.1.1/next' } });
+    return resp(302, '', { location: 'http://1.1.1.1/next' });
   };
   let chainErr;
   try {
@@ -130,11 +161,7 @@ try {
 
   // A hanging handler upstream rejects fast once its signal fires.
   captureTimeouts(50);
-  globalThis.fetch = (url, opts = {}) => new Promise((resolve, reject) => {
-    const signal = opts.signal;
-    if (signal?.aborted) return reject(signal.reason);
-    signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
-  });
+  responder = hangUntilAborted;
   started = Date.now();
   let hangErr;
   try {
@@ -148,7 +175,8 @@ try {
   ok(requested.at(-1) <= REQUEST_BUDGET_MS, 'handler asked for at most the request budget');
 } finally {
   clearTimeout(keepAlive);
-  globalThis.fetch = realFetch;
+  http.request = realHttpRequest;
+  https.request = realHttpsRequest;
   dns.lookup = realLookup;
   AbortSignal.timeout = realTimeout;
   Date.now = realDateNow;
