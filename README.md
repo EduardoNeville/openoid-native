@@ -28,6 +28,13 @@ Endpoints:
   - body cap 1 MB; bad JSON → `400 invalid_input`
 - anything else → `404 {ok:false,error:{code:'not_found',message}}`
 
+This service intentionally serves only `GET /health` and `POST /v1/run`:
+`/openapi.json`, `/SKILL.md` and every other path return `404 not_found`.
+There is no OpenAPI document here because it would be a second source of
+truth alongside `openoid/data/catalog.native.json`, which already holds the
+input schema of all 49 endpoints and is what the gateway validates against
+and documents through its own `/openapi.json`.
+
 ```sh
 curl -s localhost:8080/health
 curl -s -X POST localhost:8080/v1/run \
